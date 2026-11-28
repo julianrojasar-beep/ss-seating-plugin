@@ -3,7 +3,7 @@
  * Plugin Name: SS Seating
  * Plugin URI: https://tusitio.com
  * Description: Sistema de selección de sillas y venta de boletas con QR para eventos.
- * Version: 1.4.5
+ * Version: 1.4.6
  * Author: Julian Rojas
  * Author URI: https://tusitio.com
  * License: GPL v2 or later
@@ -11010,7 +11010,9 @@ function ss_boxoffice_ajax_get_orders(): void {
     }
 
     usort( $orders, function( $a, $b ) { return $b['_sort_ts'] <=> $a['_sort_ts']; } );
-    $orders = array_slice( $orders, 0, 50 );
+    // Sin límite: la query ya está acotada por evento (no por todo el sitio),
+    // así que un tope fijo solo esconde pedidos viejos de eventos con buen volumen
+    // (ver incidente pedido #732, evento BABEL, acumuló >50 pedidos pagados).
     foreach ( $orders as &$o ) { unset( $o['_sort_ts'] ); }
     unset( $o );
 
