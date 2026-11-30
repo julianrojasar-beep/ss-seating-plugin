@@ -3,7 +3,7 @@
  * Plugin Name: SS Seating
  * Plugin URI: https://tusitio.com
  * Description: Sistema de selección de sillas y venta de boletas con QR para eventos.
- * Version: 1.4.6
+ * Version: 1.4.7
  * Author: Julian Rojas
  * Author URI: https://tusitio.com
  * License: GPL v2 or later
@@ -8988,6 +8988,94 @@ function ss_boxoffice_create_log_table(): void {
     dbDelta( $sql );
 }
 
+/**
+ * Cuenta boletas reales a partir del campo "asientos" del log de Box Office.
+ * En modo seat cada elemento es una silla (cuenta 1). En ventas por cantidad
+ * (general/hybrid/no_map) cada elemento es "Zona xN" (ver ss_boxoffice_log()
+ * en la venta BO) — contar elementos del array en vez de sumar N subestimaba
+ * el total de boletas en Cierre Contable frente al conteo real de Box Office.
+ */
+function ss_boxoffice_log_count_boletas( string $asientos_raw ): int {
+    $items = array_filter( array_map( 'trim', explode( ',', $asientos_raw ) ) );
+    $ct    = 0;
+    foreach ( $items as $item ) {
+        if ( preg_match( '/\sx(\d+)$/', $item, $m ) ) {
+            $ct += (int) $m[1];
+        } else {
+            $ct += 1;
+        }
+    }
+    return $ct;
+}
+
+/**
+ * Ventas BO completadas/en proceso que no tienen ninguna fila en wp_ss_boxoffice_log
+ * para este evento (pedido huérfano de log — ver caso real #907, evento BABEL 28/nov:
+ * pedido pagado, con sillas, QR y check-in normales, pero sin registro en el log por
+ * razón desconocida). Cierre Contable dependía 100% de ese log para las ventas BO,
+ * así que estos pedidos quedaban completamente invisibles ahí aunque sí contaban como
+ * "ocupados" en el mapa de Box Office. Se buscan directo por order item meta, igual que
+ * ya se hace para ventas Web, en vez de confiar solo en el log.
+ *
+ * @param int   $event_id
+ * @param array $already_order_ids IDs ya cubiertos por el log (no duplicar)
+ * @param string $date_from        YYYY-MM-DD opcional
+ * @param string $date_to          YYYY-MM-DD opcional
+ * @return array Filas con la misma forma que las del log, listas para fusionar con $rows.
+ */
+function ss_cierre_contable_find_orphan_bo_rows( int $event_id, array $already_order_ids, string $date_from, string $date_to ): array {
+    global $wpdb;
+    if ( ! $event_id ) { return array(); }
+
+    $item_order_ids = $wpdb->get_col( $wpdb->prepare(
+        "SELECT DISTINCT oi.order_id
+         FROM {$wpdb->prefix}woocommerce_order_items AS oi
+         INNER JOIN {$wpdb->prefix}woocommerce_order_itemmeta AS oim
+             ON oi.order_item_id = oim.order_item_id
+         WHERE oim.meta_key = 'ss_event_id' AND oim.meta_value = %s",
+        (string) $event_id
+    ) );
+
+    $already = array_flip( array_map( 'intval', $already_order_ids ) );
+    $out     = array();
+
+    foreach ( $item_order_ids as $oid ) {
+        $oid = (int) $oid;
+        if ( isset( $already[ $oid ] ) ) { continue; }
+
+        $order = wc_get_order( $oid );
+        if ( ! $order || $order->get_meta( '_ss_boxoffice_sale' ) !== 'yes' ) { continue; }
+        if ( ! in_array( $order->get_status(), array( 'processing', 'completed' ), true ) ) { continue; }
+
+        $created = $order->get_date_created();
+        if ( $date_from && ( ! $created || $created->format( 'Y-m-d' ) < $date_from ) ) { continue; }
+        if ( $date_to   && ( ! $created || $created->format( 'Y-m-d' ) > $date_to ) )   { continue; }
+
+        $seats = array_values( array_filter( (array) $order->get_meta( 'ss_seats' ) ) );
+        $ct    = count( $seats );
+        if ( ! $ct ) {
+            foreach ( $order->get_items() as $item ) { $ct += SS_REST_Reports::count_item_boletas( $item ); }
+        }
+
+        $out[] = array(
+            'oid'           => $oid,
+            'nombre'        => trim( $order->get_billing_first_name() . ' ' . $order->get_billing_last_name() ),
+            'asientos'      => $seats,
+            'ct'            => $ct,
+            'valor_cobrado' => (int) $order->get_meta( '_ss_valor_cobrado' ),
+            'metodo_pago'   => $order->get_payment_method_title(),
+            'metodo_key'    => str_replace( 'boxoffice_', '', $order->get_payment_method() ),
+            'nota'          => '(sin registro en log de Box Office) ' . (string) $order->get_meta( '_ss_nota_bo' ),
+            'cajero'        => (string) $order->get_meta( '_ss_boxoffice_user' ),
+            'evento'        => get_the_title( $event_id ),
+            'fecha'         => $created ? $created->format( 'Y-m-d H:i:s' ) : '',
+            'origen'        => SS_REST_Reports::get_order_attribution( $order, true )['origen'],
+        );
+    }
+
+    return $out;
+}
+
 function ss_boxoffice_log( int $event_id, string $usuario, string $accion, array $asientos, ?int $order_id = null ): void {
     global $wpdb;
     $table = $wpdb->prefix . 'ss_boxoffice_log';
@@ -9346,7 +9434,7 @@ function ss_bo_report_csv_export(): void {
         }
 
         $asientos      = array_filter( array_map( 'trim', explode( ',', $r['asientos'] ) ) );
-        $ct            = count( $asientos );
+        $ct            = ss_boxoffice_log_count_boletas( $r['asientos'] );
         $nombre        = '';
         $valor_cobrado = 0;
         $metodo_pago   = '';
@@ -9378,6 +9466,28 @@ function ss_bo_report_csv_export(): void {
             $r['created_at'],
             'BO',
             $origen,
+            '',
+            '',
+        ) );
+    }
+
+    foreach ( ss_cierre_contable_find_orphan_bo_rows( $event_id, $order_ids, $date_from, $date_to ) as $row ) {
+        fputcsv( $out, array(
+            $row['oid'],
+            $row['nombre'],
+            implode( ', ', $row['asientos'] ),
+            $row['ct'],
+            $row['valor_cobrado'] ?: '',
+            '',
+            '',
+            $row['valor_cobrado'] ?: '',
+            $row['metodo_pago'],
+            $row['nota'],
+            $row['cajero'],
+            $row['evento'],
+            $row['fecha'],
+            'BO',
+            $row['origen'],
             '',
             '',
         ) );
@@ -9464,7 +9574,7 @@ function ss_cierre_contable_page(): void {
         }
 
         $asientos      = array_filter( array_map( 'trim', explode( ',', $r['asientos'] ) ) );
-        $ct            = count( $asientos );
+        $ct            = ss_boxoffice_log_count_boletas( $r['asientos'] );
         $nombre        = '';
         $valor_cobrado = 0;
         $metodo_pago   = '';
@@ -9502,6 +9612,17 @@ function ss_cierre_contable_page(): void {
             $totales_metodo[ $metodo_key ] += $valor_cobrado;
         }
     }
+
+    // Pedidos BO sin fila en el log (ver ss_cierre_contable_find_orphan_bo_rows())
+    foreach ( ss_cierre_contable_find_orphan_bo_rows( $event_id, $order_ids, $date_from, $date_to ) as $row ) {
+        $rows[]       = $row;
+        $total_ct    += $row['ct'];
+        $total_valor += $row['valor_cobrado'];
+        if ( isset( $totales_metodo[ $row['metodo_key'] ] ) ) {
+            $totales_metodo[ $row['metodo_key'] ] += $row['valor_cobrado'];
+        }
+    }
+    usort( $rows, static function ( $a, $b ) { return strcmp( $b['fecha'], $a['fecha'] ); } );
 
     // Ventas Web
     $web_rows           = array();
