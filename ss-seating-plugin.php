@@ -3429,6 +3429,47 @@ function ss_email_qr_display( $order, bool $sent_to_admin, bool $plain_text, $em
     echo ss_render_qr_block( $payload, $order_id, true );
 }
 
+// ── Cantidad real de boletas en emails y "Mis pedidos" ───────────────────────
+// En modo "seat", WC guarda quantity=1 por línea (producto sold_individually)
+// sin importar cuántas sillas se compraron ahí — el conteo real vive en el meta
+// ss_seats/ss_ticket_qty del order item. La tabla nativa de WooCommerce usa
+// $item->get_quantity() directo, así que un pedido de 2 sillas mostraba
+// "Cantidad: 1" en el correo. Estos filtros solo corrigen lo que se MUESTRA
+// (nunca la cantidad real en BD, que debe seguir en 1 para sold_individually).
+// En modo zone/general/hybrid la cantidad de WC ya es la real — count_item_boletas()
+// cae a $item->get_quantity() ahí y no cambia nada.
+
+add_filter( 'woocommerce_email_order_item_quantity', 'ss_fix_email_order_item_quantity', 10, 2 );
+
+function ss_fix_email_order_item_quantity( $qty, $item ) {
+    $real_qty = ss_get_event_order_item_display_qty( $item );
+    return $real_qty > 0 ? $real_qty : $qty;
+}
+
+add_filter( 'woocommerce_order_item_quantity_html', 'ss_fix_order_item_quantity_html', 10, 2 );
+
+function ss_fix_order_item_quantity_html( $html, $item ) {
+    $real_qty = ss_get_event_order_item_display_qty( $item );
+    if ( $real_qty <= 0 ) {
+        return $html;
+    }
+    return ' <strong class="product-quantity">' . sprintf( '&times; %s', esc_html( $real_qty ) ) . '</strong>';
+}
+
+/**
+ * Cantidad real de boletas de un order item de evento, o 0 si no aplica
+ * (no es un item de ss_event).
+ */
+function ss_get_event_order_item_display_qty( $item ) {
+    if ( ! is_object( $item ) || ! method_exists( $item, 'get_meta' ) ) {
+        return 0;
+    }
+    if ( ! $item->get_meta( 'ss_event_id' ) ) {
+        return 0;
+    }
+    return SS_REST_Reports::count_item_boletas( $item );
+}
+
 // ── Mostrar QR en el admin del pedido ────────────────────────────────────────
 
 add_action( 'woocommerce_admin_order_data_after_billing_address', 'ss_admin_qr_display', 10, 1 );
