@@ -924,6 +924,19 @@ function _rowSeatRange(row) {
   return row.label + first + '–' + row.label + last;
 }
 
+// Los valores de _ss_layout se guardan validando solo que sea JSON bien formado
+// (ver comentario en ss_seating_metabox_save del PHP) — json_decode/re-encode NO
+// garantiza que los strings internos (label, text, ids de zona) sean HTML seguro.
+// Todo lo que venga del layout y se inserte en un atributo value="" o en el texto
+// de un <option> debe pasar por acá primero.
+function escAttr(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 function renderRowsList() {
   var container = document.getElementById('rowsList');
   if (!container) return;
@@ -959,7 +972,7 @@ function renderRowsList() {
       card.innerHTML =
         '<div class="ss-row-card__head">' +
           '<span style="color:#f59e0b;font-size:11px;flex-shrink:0;">🏢</span>' +
-          '<input data-index="' + i + '" data-field="text" value="' + (row.text || 'PISO 2') + '" style="flex:1;font-size:12px;" placeholder="Nombre del piso" />' +
+          '<input data-index="' + i + '" data-field="text" value="' + escAttr(row.text || 'PISO 2') + '" style="flex:1;font-size:12px;" placeholder="Nombre del piso" />' +
           '<button type="button" data-index="' + i + '" data-action="delete" class="ss-row-card__delete" title="Eliminar">✕</button>' +
         '</div>';
 
@@ -974,7 +987,7 @@ function renderRowsList() {
       var selectHtml = '<select data-index="' + i + '" data-field="zone" class="ss-row-card__zone">';
       for (var zs = 0; zs < venueConfig.zones.length; zs++) {
         var zid = venueConfig.zones[zs].id;
-        selectHtml += '<option value="' + zid + '"' + (row.zone === zid ? ' selected' : '') + '>' + zid + '</option>';
+        selectHtml += '<option value="' + escAttr(zid) + '"' + (row.zone === zid ? ' selected' : '') + '>' + escAttr(zid) + '</option>';
       }
       selectHtml += '</select>';
 
@@ -983,10 +996,10 @@ function renderRowsList() {
 
       card.innerHTML =
         '<div class="ss-row-card__head">' +
-          '<span class="ss-row-card__dot" style="background:' + zoneColor + ';"></span>' +
-          '<input data-index="' + i + '" data-field="label" value="' + row.label + '" class="ss-row-card__label" title="Letra de la fila" />' +
-          '<input data-index="' + i + '" data-field="count" type="number" value="' + row.count + '" class="ss-row-card__count" title="Cantidad de sillas" />' +
-          '<span class="ss-row-card__range">' + range + '</span>' +
+          '<span class="ss-row-card__dot" style="background:' + escAttr(zoneColor) + ';"></span>' +
+          '<input data-index="' + i + '" data-field="label" value="' + escAttr(row.label) + '" class="ss-row-card__label" title="Letra de la fila" />' +
+          '<input data-index="' + i + '" data-field="count" type="number" value="' + escAttr(row.count) + '" class="ss-row-card__count" title="Cantidad de sillas" />' +
+          '<span class="ss-row-card__range">' + escAttr(range) + '</span>' +
           selectHtml +
           '<button type="button" data-index="' + i + '" data-action="toggle-adv" class="ss-row-card__adv-btn' + (isExpanded ? ' open' : '') + '" title="Opciones avanzadas">▾</button>' +
           '<button type="button" data-index="' + i + '" data-action="delete" class="ss-row-card__delete" title="Eliminar">✕</button>' +
@@ -996,11 +1009,11 @@ function renderRowsList() {
           '<label title="Los números van seguidos aunque haya huecos. Ej: si quitas el asiento 3, el siguiente sigue siendo 4 (no 4 con un hueco entre medio)."><input type="checkbox" data-index="' + i + '" data-field="renumber"' + (row.renumber ? ' checked' : '') + '> Renumerar sin huecos</label>' +
           '<div class="ss-row-card__adv-field">' +
             '<span>Huecos (silla:tamaño): <span class="ss-help" title="Espacio vacío después de la silla N. Formato: N:tamaño, separados por coma. Ej: \'5:1, 10:2\' → hueco de 1 espacio después de la silla 5, y de 2 después de la 10. También puedes usar Shift+Click en un asiento del canvas.">?</span></span>' +
-            '<input data-index="' + i + '" data-field="gaps" value="' + gapsToString(_gapsToDisplay(row.gaps || [], row.count, row.reverse)) + '" placeholder="ej: 5:1, 10:2" />' +
+            '<input data-index="' + i + '" data-field="gaps" value="' + escAttr(gapsToString(_gapsToDisplay(row.gaps || [], row.count, row.reverse))) + '" placeholder="ej: 5:1, 10:2" />' +
           '</div>' +
           '<div class="ss-row-card__adv-field">' +
             '<span>Quitar asientos: <span class="ss-help" title="Números de asiento que no existen físicamente (columna estructural, pasillo fijo, etc.). Separados por coma. Ej: \'3, 7\'. También puedes hacer clic directamente en el asiento del canvas.">?</span></span>' +
-            '<input data-index="' + i + '" data-field="removedSeats" value="' + removedSeatsToString(_removedToDisplay(row.removedSeats || [], row.count, row.reverse)) + '" placeholder="ej: 3, 7" />' +
+            '<input data-index="' + i + '" data-field="removedSeats" value="' + escAttr(removedSeatsToString(_removedToDisplay(row.removedSeats || [], row.count, row.reverse))) + '" placeholder="ej: 3, 7" />' +
           '</div>' +
         '</div>';
     }
@@ -1026,16 +1039,16 @@ function renderZoneRectsList() {
     var selectHtml = '<select data-zr-index="' + i + '" data-zr-field="id">';
     for (var z = 0; z < venueConfig.zones.length; z++) {
       var zid = venueConfig.zones[z].id;
-      selectHtml += '<option value="' + zid + '"' + (zr.id === zid ? ' selected' : '') + '>' + zid + '</option>';
+      selectHtml += '<option value="' + escAttr(zid) + '"' + (zr.id === zid ? ' selected' : '') + '>' + escAttr(zid) + '</option>';
     }
     selectHtml += '</select>';
 
     div.innerHTML =
       selectHtml + ' ' +
-      'x:<input data-zr-index="' + i + '" data-zr-field="x" type="number" value="' + zr.x + '" style="width:55px;" /> ' +
-      'y:<input data-zr-index="' + i + '" data-zr-field="y" type="number" value="' + zr.y + '" style="width:55px;" /> ' +
-      'w:<input data-zr-index="' + i + '" data-zr-field="width" type="number" value="' + zr.width + '" style="width:55px;" /> ' +
-      'h:<input data-zr-index="' + i + '" data-zr-field="height" type="number" value="' + zr.height + '" style="width:55px;" /> ' +
+      'x:<input data-zr-index="' + i + '" data-zr-field="x" type="number" value="' + escAttr(zr.x) + '" style="width:55px;" /> ' +
+      'y:<input data-zr-index="' + i + '" data-zr-field="y" type="number" value="' + escAttr(zr.y) + '" style="width:55px;" /> ' +
+      'w:<input data-zr-index="' + i + '" data-zr-field="width" type="number" value="' + escAttr(zr.width) + '" style="width:55px;" /> ' +
+      'h:<input data-zr-index="' + i + '" data-zr-field="height" type="number" value="' + escAttr(zr.height) + '" style="width:55px;" /> ' +
       '<button data-zr-index="' + i + '" data-zr-action="delete">Eliminar</button>';
 
     container.appendChild(div);
@@ -1060,8 +1073,8 @@ function renderZonesList() {
     div.style.alignItems = 'center';
 
     div.innerHTML =
-      '<input data-zone-index="' + i + '" data-zone-field="id" value="' + zone.id + '" style="width:100px;" placeholder="Nombre" />' +
-      '<input data-zone-index="' + i + '" data-zone-field="color" type="color" value="' + _colorToHex(zone.color) + '" style="width:40px; height:28px; padding:0; border:1px solid #ccc; cursor:pointer;" />' +
+      '<input data-zone-index="' + i + '" data-zone-field="id" value="' + escAttr(zone.id) + '" style="width:100px;" placeholder="Nombre" />' +
+      '<input data-zone-index="' + i + '" data-zone-field="color" type="color" value="' + escAttr(_colorToHex(zone.color)) + '" style="width:40px; height:28px; padding:0; border:1px solid #ccc; cursor:pointer;" />' +
       '<button data-zone-index="' + i + '" data-zone-action="delete" style="color:#c62828; cursor:pointer;">✕</button>';
 
     container.appendChild(div);
